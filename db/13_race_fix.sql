@@ -1,0 +1,2 @@
+-- Playlist capacity check is serialized by locking the parent playlist row.
+-- The add_track_to_playlist() function in 11_functions.sql uses SELECT ... FOR UPDATE.
