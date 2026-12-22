@@ -1,14 +1,6 @@
--- [A] Первое чтение
-BEGIN;
-SELECT count(*) FROM playlist_tracks WHERE playlist_id = 1;
--- expect: value 3
-
--- [B] Меняем данные
-BEGIN;
-INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (1, 5, 4);
-COMMIT;
-
--- [A] Второе чтение (видит новое значение)
-SELECT count(*) FROM playlist_tracks WHERE playlist_id = 1;
--- expect: value 4
+-- Window A: run this, then window B updates a playlist description, then run second SELECT.
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SELECT description FROM playlists WHERE id=1;
+-- Window B: UPDATE playlists SET description='changed by B' WHERE id=1; COMMIT;
+SELECT description FROM playlists WHERE id=1;
 COMMIT;

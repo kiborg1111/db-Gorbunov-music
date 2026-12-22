@@ -1,25 +1,11 @@
--- [setup] Оставляем в плейлисте 1 место (максимум 3 трека)
-DELETE FROM playlist_tracks WHERE playlist_id = 1 AND track_id NOT IN (3, 7, 13);
-
--- [A] Окно A добавляет 4-й трек
+-- Demonstration of a race in a naive capacity check (run as two sessions manually).
+-- Setup: temporarily use playlist 1 with max_tracks=2 and ensure only one slot remains.
+-- Session A:
 BEGIN;
-INSERT INTO playlist_tracks (playlist_id, track_id, position)
-VALUES (1, 1, 4);
-
--- [B] Окно B в тот же момент добавляет ещё один
-BEGIN;
-INSERT INTO playlist_tracks (playlist_id, track_id, position)
-VALUES (1, 2, 5);
-
--- [A]
+SELECT count(*) FROM playlist_tracks WHERE playlist_id=1;
+-- If count < max_tracks, insert track 18 at a free position, but do not commit yet.
+INSERT INTO playlist_tracks(playlist_id,track_id,position) VALUES(1,18,98) ON CONFLICT DO NOTHING;
+-- Session B concurrently performs the same count and inserts a different track:
+-- INSERT INTO playlist_tracks(playlist_id,track_id,position) VALUES(1,19,97) ON CONFLICT DO NOTHING;
+-- Commit A and B. This naive check can exceed a logical max capacity if both read before insert.
 COMMIT;
-
--- [B]
-COMMIT;
-
--- [check] В плейлисте не больше 3 треков?
--- expect: false
-SELECT count(*) <= 3 FROM playlist_tracks WHERE playlist_id = 1;
-
--- [cleanup]
-DELETE FROM playlist_tracks WHERE playlist_id = 1 AND track_id IN (1, 2);

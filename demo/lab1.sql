@@ -1,10 +1,17 @@
--- Повтор уникального значения: ошибка UNIQUE
-INSERT INTO artists (name, country) VALUES ('Smash Mouth', 'США');
+-- 1. Duplicate artist name must fail with UNIQUE violation.
+-- Используем существующую строку, чтобы не зависеть от конкретных seed-данных.
+-- expect: error unique
+INSERT INTO artists (name, country)
+SELECT name, country
+FROM artists
+LIMIT 1;
 
--- Отрицательная длительность трека: ошибка CHECK
+-- 2. Invalid track duration must fail CHECK.
+-- expect: error check
 INSERT INTO tracks (album_id, title, duration_sec, track_number)
-VALUES (1, 'Broken Track', -10, 99);
+VALUES (1, 'Bad Duration', 0, 99);
 
--- Ссылка на несуществующую строку: ошибка внешнего ключа
-INSERT INTO listenings (track_id, duration_listened_sec)
-VALUES (99999, 180);
+-- 3. Missing album FK must fail.
+-- expect: error fk
+INSERT INTO tracks (album_id, title, duration_sec, track_number)
+VALUES (999999, 'No Album', 180, 1);

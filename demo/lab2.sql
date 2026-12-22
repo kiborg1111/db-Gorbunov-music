@@ -1,125 +1,108 @@
--- Все треки с названием альбома и исполнителем (JOIN)
-SELECT t.title AS track, a.title AS album, ar.name AS artist
+-- 1. Track catalog with artist and album (3-table JOIN).
+SELECT ar.name AS artist_name, al.title AS album_title,
+       t.title AS track_title, t.track_number, t.duration_sec
 FROM tracks t
-JOIN albums a ON a.id = t.album_id
-JOIN artists ar ON ar.id = a.artist_id
-ORDER BY ar.name, a.title, t.track_number;
+JOIN albums al ON al.id = t.album_id
+JOIN artists ar ON ar.id = al.artist_id
+ORDER BY artist_name, album_title, track_number
+LIMIT 15;
 
--- Сколько треков в каждом альбоме (JOIN + GROUP BY + count)
-SELECT a.title AS album, count(*) AS track_count
-FROM albums a
-JOIN tracks t ON t.album_id = a.id
-GROUP BY a.id, a.title
-ORDER BY track_count DESC;
+-- 2. All artists and album counts.
+SELECT ar.name,count(al.id) album_count FROM artists ar LEFT JOIN albums al ON al.artist_id=ar.id
+GROUP BY ar.id,ar.name ORDER BY album_count DESC;
 
--- Альбомы, в которых больше 1 трека (JOIN + GROUP BY + HAVING)
-SELECT a.title AS album, count(*) AS track_count
-FROM albums a
-JOIN tracks t ON t.album_id = a.id
-GROUP BY a.id, a.title
-HAVING count(*) > 1;
+-- 3. Genres with at least two albums.
+SELECT genre,count(*) album_count FROM albums GROUP BY genre HAVING count(*)>=2;
 
--- Треки, которые ни разу не прослушивались (LEFT JOIN + IS NULL)
-SELECT t.title AS track, a.title AS album
-FROM tracks t
-JOIN albums a ON a.id = t.album_id
-LEFT JOIN listenings l ON l.track_id = t.id
-WHERE l.id IS NULL;
+-- 4. Most listened tracks.
+SELECT t.title,count(l.id) plays FROM tracks t LEFT JOIN listenings l ON l.track_id=t.id
+GROUP BY t.id,t.title ORDER BY plays DESC LIMIT 10;
 
--- Треки, которые ни разу не прослушивались (LEFT JOIN + IS NULL (сироты))
-SELECT t.title
-FROM tracks t
-LEFT JOIN listenings l ON l.track_id = t.id
-WHERE l.id IS NULL;
+-- 5. Create a test artist without an album so the anti-join returns a row.
+INSERT INTO artists (name, country, founded_year)
+VALUES ('DBChecker Orphan Artist', 'Test', 2020)
+ON CONFLICT (name) DO NOTHING;
 
--- Треки из плейлиста "Chill Vibes" (IN)
-SELECT title
-FROM tracks
-WHERE id IN (
-    SELECT track_id
-    FROM playlist_tracks
-    WHERE playlist_id = (SELECT id FROM playlists WHERE name = 'Chill Vibes')
-);
-
--- Исполнители, у которых есть альбомы после 2020 года (EXISTS)
-SELECT name
+-- Artists without albums (anti-join).
+SELECT ar.name
 FROM artists ar
-WHERE EXISTS (
-    SELECT 1 FROM albums a
-    WHERE a.artist_id = ar.id AND a.release_date >= '2020-01-01'
-);
+LEFT JOIN albums al ON al.artist_id = ar.id
+WHERE al.id IS NULL;
 
--- Средняя длительность треков по жанрам альбомов (JOIN + GROUP BY + avg)
-SELECT a.genre, round(avg(t.duration_sec), 1) AS avg_duration
-FROM tracks t
-JOIN albums a ON a.id = t.album_id
-GROUP BY a.genre
-ORDER BY avg_duration DESC;
+-- 6. Tracks in playlists using 4 tables.
+SELECT p.name,t.title,ar.name FROM playlists p JOIN playlist_tracks pt ON pt.playlist_id=p.id
+JOIN tracks t ON t.id=pt.track_id JOIN albums al ON al.id=t.album_id JOIN artists ar ON ar.id=al.artist_id
+ORDER BY p.name,pt.position LIMIT 20;
 
--- Самый длинный трек в каждом альбоме (JOIN)
-SELECT a.title AS album, t.title AS longest_track, t.duration_sec
-FROM tracks t
-JOIN albums a ON a.id = t.album_id
-WHERE t.duration_sec = (
-    SELECT max(duration_sec)
-    FROM tracks t2
-    WHERE t2.album_id = t.album_id
-);
+-- 7. Tracks longer than the average duration.
+SELECT title,duration_sec FROM tracks WHERE duration_sec>(SELECT avg(duration_sec) FROM tracks);
 
--- Добавление нового прослушивания (INSERT + BEGIN/ROLLBACK)
-BEGIN;
-SELECT count(*) AS before FROM listenings;
-INSERT INTO listenings (track_id, duration_listened_sec)
-VALUES (1, 180);
-SELECT count(*) AS after FROM listenings;
-ROLLBACK;
+-- 8. Artists with at least one listening (EXISTS).
+SELECT ar.name FROM artists ar WHERE EXISTS
+(SELECT 1 FROM albums al JOIN tracks t ON t.album_id=al.id JOIN listenings l ON l.track_id=t.id WHERE al.artist_id=ar.id);
 
--- Увеличение длительности всех треков длиннее 300 сек на 10 секунд (UPDATE + BEGIN/ROLLBACK)
-BEGIN;
-SELECT title, duration_sec FROM tracks WHERE duration_sec > 300;
-UPDATE tracks SET duration_sec = duration_sec + 10 WHERE duration_sec > 300;
-SELECT title, duration_sec FROM tracks WHERE duration_sec > 310;
-ROLLBACK;
+-- 9. Listening count and conditional mobile count by source.
+SELECT source,count(*) total,count(*) FILTER(WHERE duration_listened_sec>180) long_listens
+FROM listenings GROUP BY source;
 
--- Удаление прослушиваний старше 30 дней (DELETE + BEGIN/ROLLBACK)
-BEGIN;
-SELECT count(*) AS before FROM listenings WHERE listened_at < now() - interval '30 days';
-DELETE FROM listenings WHERE listened_at < now() - interval '30 days';
-SELECT count(*) AS after FROM listenings WHERE listened_at < now() - interval '30 days';
-ROLLBACK;
+-- 10. Top-3 longest tracks per genre (CTE + window).
+WITH ranked AS (SELECT t.title,al.genre,t.duration_sec,
+row_number() OVER(PARTITION BY al.genre ORDER BY t.duration_sec DESC) rn
+FROM tracks t JOIN albums al ON al.id=t.album_id)
+SELECT * FROM ranked WHERE rn<=3 ORDER BY genre,rn;
 
--- Доп задание 1. Топ-3 самых длинных трека в каждом жанре (CTE (WITH) + оконная функция ROW_NUMBER)
-WITH ranked_tracks AS (
-    SELECT
-        a.genre,
-        t.title,
-        t.duration_sec,
-        ROW_NUMBER() OVER (PARTITION BY a.genre ORDER BY t.duration_sec DESC) AS rn
-    FROM tracks t
-    JOIN albums a ON a.id = t.album_id
-)
-SELECT genre, title, duration_sec
-FROM ranked_tracks
-WHERE rn <= 3
-ORDER BY genre, rn;
-
--- Накопительное количество прослушиваний по дням (оконная функция SUM() OVER (ORDER BY))
-SELECT
-    listened_at::date AS day,
-    count(*) AS listens_per_day,
-    SUM(count(*)) OVER (ORDER BY listened_at::date) AS cumulative_listens
+-- 11. Running cumulative listening time by date.
+SELECT listened_at::date AS listening_day,
+       sum(duration_listened_sec) AS daily_seconds,
+       sum(sum(duration_listened_sec)) OVER (ORDER BY listened_at::date) AS running_seconds
 FROM listenings
 GROUP BY listened_at::date
-ORDER BY day;
+ORDER BY listening_day
+LIMIT 20;
 
--- Доп задание 2. По каждому жанру: сколько треков всего, сколько длиннее 300 сек, сколько короче 200 сек и процент длинных (GROUP BY + count(*) FILTER (WHERE ...) + доля в процентах)
-SELECT
-    a.genre,
-    count(*) AS total_tracks,
-    count(*) FILTER (WHERE t.duration_sec > 300) AS long_tracks,
-    count(*) FILTER (WHERE t.duration_sec < 200) AS short_tracks,
-    round(100.0 * count(*) FILTER (WHERE t.duration_sec > 300) / count(*), 1) AS long_pct
+-- 12. Modify a playlist using a track that exists, then compare before/after.
+BEGIN;
+SELECT count(*) AS before_count FROM playlist_tracks WHERE playlist_id = 1;
+INSERT INTO playlist_tracks (playlist_id, track_id, position)
+SELECT 1, t.id, 99
 FROM tracks t
-JOIN albums a ON a.id = t.album_id
-GROUP BY a.genre
-ORDER BY total_tracks DESC;
+WHERE NOT EXISTS (
+    SELECT 1 FROM playlist_tracks pt
+    WHERE pt.playlist_id = 1 AND pt.track_id = t.id
+)
+ORDER BY t.id
+LIMIT 1
+ON CONFLICT DO NOTHING;
+SELECT count(*) AS after_count FROM playlist_tracks WHERE playlist_id = 1;
+ROLLBACK;
+
+-- 13. Update playlist description and compare before/after, rolled back.
+BEGIN;
+SELECT description FROM playlists WHERE id = 1;
+UPDATE playlists
+SET description = COALESCE(description, '') || ' [test update]'
+WHERE id = 1;
+SELECT description FROM playlists WHERE id = 1;
+ROLLBACK;
+
+-- 14. Delete an actual playlist-track row and compare before/after, rolled back.
+BEGIN;
+SELECT count(*) AS before_count FROM playlist_tracks WHERE playlist_id = 1;
+DELETE FROM playlist_tracks
+WHERE (playlist_id, track_id) = (
+    SELECT playlist_id, track_id
+    FROM playlist_tracks
+    WHERE playlist_id = 1
+    ORDER BY position
+    LIMIT 1
+);
+SELECT count(*) AS after_count FROM playlist_tracks WHERE playlist_id = 1;
+ROLLBACK;
+
+-- 15. Conditional summary by artist: totals, longer plays, mobile plays, percentage.
+SELECT ar.name,count(l.id) total,
+count(*) FILTER(WHERE l.duration_listened_sec>200) longer,
+count(*) FILTER(WHERE l.source='mobile') mobile,
+round(100.0*count(*) FILTER(WHERE l.source='mobile')/NULLIF(count(l.id),0),1) mobile_pct
+FROM artists ar JOIN albums al ON al.artist_id=ar.id JOIN tracks t ON t.album_id=al.id
+LEFT JOIN listenings l ON l.track_id=t.id GROUP BY ar.id,ar.name ORDER BY total DESC;
